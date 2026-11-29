@@ -4,12 +4,15 @@ import fs from 'fs';
 import path from 'path';
 import { config } from './config/index.js';
 import apiRouter from './routes/api.js';
+import { createLibrarySyncRouter } from './routes/librarySync.js';
 import { errorHandler } from './middleware/errorHandler.js';
 
 const app = express();
 
 // Security and CORS
 app.use(cors({ origin: config.corsOrigins }));
+const librarySync = createLibrarySyncRouter(process.env.PULSE_LIBRARY_SYNC_KEY_FILE);
+if (librarySync) app.use('/api/library-sync', librarySync);
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true }));
 

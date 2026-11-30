@@ -44,6 +44,7 @@ import { ConfirmDialog, useConfirm } from './components/ConfirmDialog';
 import { ToastContainer, useToast } from './components/ToastNotification';
 import { getCurrentUser, subscribeAuthChange } from './services/authService';
 import { playbackSync } from './services/playbackSyncService';
+import { syncLibraryWithCompanion } from './services/librarySyncService';
 
 export default function App() {
   // User Authentication State
@@ -51,6 +52,8 @@ export default function App() {
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [authModalMode, setAuthModalMode] = useState('login');
   const [cloudIssue, setCloudIssue] = useState(null);
+  const [localSyncStatus, setLocalSyncStatus] = useState(null);
+  const refreshCompanionRef = useRef(null);
 
   // Toast notification system
   const { toasts, toast, removeToast } = useToast();
@@ -346,6 +349,28 @@ export default function App() {
     }
     const localReady = initDB();
     void localReady.then(() => refreshCloud());
+    const refreshCompanion = async () => {
+      await localReady;
+      if (disposed) return;
+      try {
+        const result = await syncLibraryWithCompanion();
+        if (!result || disposed) return;
+        if (result.changed) {
+          const [tracks, playlists] = await Promise.all([
+            getAllTracks({ syncCloud: false }), getAllPlaylists({ syncCloud: false }),
+          ]);
+          if (disposed) return;
+          setTracks(tracks);
+          setPlaylists(playlists);
+        }
+        setLocalSyncStatus(result.pending ? 'retrying' : 'connected');
+      } catch {
+        if (!disposed) setLocalSyncStatus('unavailable');
+      }
+    };
+    refreshCompanionRef.current = refreshCompanion;
+    void refreshCompanion();
+    const companionTimer = setInterval(refreshCompanion, 20_000);
 
     // Check user authentication & listen for recovery / auth changes
     getCurrentUser().then((u) => {
@@ -372,9 +397,14 @@ export default function App() {
       if (syncTimeout) clearTimeout(syncTimeout);
       syncTimeout = setTimeout(() => void localReady.then(() => refreshCloud()), 600);
     });
-    const onReconnect = () => void localReady.then(() => refreshCloud());
+    const onReconnect = () => {
+      void localReady.then(() => refreshCloud());
+      void refreshCompanion();
+    };
     const onForeground = () => {
-      if (!document.hidden && Date.now() - lastSync > 60_000) onReconnect();
+      if (document.hidden) return;
+      if (Date.now() - lastSync > 60_000) void localReady.then(() => refreshCloud());
+      void refreshCompanion();
     };
     window.addEventListener('online', onReconnect);
     document.addEventListener('visibilitychange', onForeground);
@@ -386,6 +416,7 @@ export default function App() {
 
     return () => {
       disposed = true;
+      clearInterval(companionTimer);
       window.removeEventListener('online', onReconnect);
       document.removeEventListener('visibilitychange', onForeground);
       unsubscribeAuth();
@@ -1221,6 +1252,11 @@ export default function App() {
         onClose={() => setShowShare(false)}
         tracks={tracks}
         playlists={playlists}
+        localSyncStatus={localSyncStatus}
+        onLocalSync={() => {
+          setLocalSyncStatus('syncing');
+          void refreshCompanionRef.current?.();
+        }}
         toast={toast}
       />
 

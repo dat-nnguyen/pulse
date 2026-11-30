@@ -14,16 +14,27 @@ let serverProcess = null;
 let embeddedServer = null;
 
 const backupPath = process.env.PULSE_LIBRARY_RESTORE;
-if (backupPath) {
-  ipcMain.handle('pulse:load-library-backup', async ({ sender, senderFrame }) => {
-    if (!embeddedServer?.listening || sender !== mainWindow?.webContents || senderFrame !== sender.mainFrame ||
-        !senderFrame.url.startsWith('http://127.0.0.1:3030/')) return null;
-    return JSON.parse(await fs.promises.readFile(backupPath, 'utf8'));
-  });
-}
-
 // Determine writable paths on macOS
 const userDataDir = app.getPath('userData');
+const pairingPath = process.env.PULSE_LIBRARY_SYNC_KEY_FILE || path.join(userDataDir, 'library-sync.key');
+const libraryPairing = fs.existsSync(pairingPath);
+if (libraryPairing) process.env.PULSE_LIBRARY_SYNC_KEY_FILE = pairingPath;
+
+function isLocalRenderer({ sender, senderFrame }) {
+  return embeddedServer?.listening && sender === mainWindow?.webContents && senderFrame === sender.mainFrame &&
+    senderFrame.url.startsWith('http://127.0.0.1:3030/');
+}
+
+ipcMain.handle('pulse:load-library-backup', async (event) => {
+  if (!backupPath || !isLocalRenderer(event)) return null;
+  return JSON.parse(await fs.promises.readFile(backupPath, 'utf8'));
+});
+
+ipcMain.handle('pulse:library-pairing', async (event) => {
+  if (!libraryPairing || !isLocalRenderer(event)) return null;
+  return { origin: 'http://127.0.0.1:3030', key: (await fs.promises.readFile(pairingPath, 'utf8')).trim(), device: 'mac' };
+});
+
 const cacheDir = path.join(userDataDir, 'audio_cache');
 if (!fs.existsSync(cacheDir)) {
   try {
@@ -142,7 +153,7 @@ async function createWindow() {
     titleBarStyle: 'hiddenInset', // Sleek macOS native traffic lights in dark header
     trafficLightPosition: { x: 18, y: 18 },
     webPreferences: {
-      preload: backupPath ? path.join(__dirname, 'libraryRestore.cjs') : undefined,
+      preload: backupPath || libraryPairing ? path.join(__dirname, 'libraryRestore.cjs') : undefined,
       nodeIntegration: false,
       contextIsolation: true,
       webSecurity: true,

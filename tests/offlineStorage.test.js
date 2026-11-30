@@ -16,7 +16,7 @@ vi.mock('idb', () => ({
       objectStore: (store) => ({
         get: async (id) => state[store].get(id),
         getKey: async (id) => state[store].has(id) ? id : undefined,
-        put: async (value, id) => state[store].set(id, value),
+        put: async (value, id = value.id) => state[store].set(id, value),
         add: async (value) => state[store].set(value.id, value),
       }),
     }),
@@ -45,7 +45,7 @@ vi.mock('../src/services/audioMediaService.js', async (importOriginal) => ({
 
 import { fragmentedM4aFixture } from './fixtures/fragmentedM4a.js';
 import { AUDIO_TIMING_VERSION, repairM4aTiming } from '../src/services/mp4TimingService.js';
-import { getDB, getAllTracks, saveTrack, cacheTrackForOffline, syncLibraryWithCloud, updateTrackDuration, restoreLibraryBackup } from '../src/services/storageService.js';
+import { getDB, getAllTracks, saveTrack, cacheTrackForOffline, syncLibraryWithCloud, updateTrackDuration, restoreLibraryBackup, mergeCompanionLibrary, storeCompanionAudio } from '../src/services/storageService.js';
 import { setBackendBaseUrl } from '../src/services/backendService.js';
 
 beforeEach(() => {
@@ -142,6 +142,31 @@ describe('Offline storage', () => {
     state.tracks.delete('recovered');
     await restoreLibraryBackup(backup);
     expect(state.tracks.has('recovered')).toBe(false);
+  });
+
+  it('adds companion tracks and playlist members while respecting local removals', async () => {
+    const first = { revision: '1', tracks: [{ id: 'mac' }], playlists: [{ id: 'list', trackIds: ['mac', 'phone'] }] };
+    expect(await mergeCompanionLibrary(first)).toBe(true);
+    expect(state.playlists.get('list').trackIds).toEqual(['mac']);
+    const next = { ...first, revision: '2', tracks: [...first.tracks, { id: 'phone' }] };
+    expect(await mergeCompanionLibrary(next)).toBe(true);
+    expect(state.playlists.get('list').trackIds).toEqual(['mac', 'phone']);
+    state.tracks.delete('mac');
+    state.playlists.get('list').trackIds = ['phone'];
+    expect(await mergeCompanionLibrary({ ...next, revision: '3' })).toBe(false);
+    expect(state.tracks.has('mac')).toBe(false);
+    expect(state.playlists.get('list').trackIds).toEqual(['phone']);
+  });
+
+  it('stores companion audio for offline iPhone playback without resurrecting a deleted track', async () => {
+    vi.stubGlobal('navigator', { onLine: true, userAgent: 'iPhone', platform: 'iPhone' });
+    const audio = new Blob(['ID3new'], { type: 'audio/mpeg' });
+    expect(await storeCompanionAudio('deleted', audio)).toBe(false);
+    state.tracks.set('song', { id: 'song', title: 'Local title' });
+    expect(await storeCompanionAudio('song', audio)).toBe(true);
+    expect(await state.audio.get('song').audioBlob.text()).toBe('ID3new');
+    expect(state.tracks.get('song')).toMatchObject({ title: 'Local title', isDownloaded: true, hasSeparateAudio: true });
+    expect(await storeCompanionAudio('song', audio)).toBe(false);
   });
   it('migrates already verified doubled iOS durations and fixes cached fragments without a new download', async () => {
     const original = new Blob([fragmentedM4aFixture().bytes], { type: 'audio/mp4' });

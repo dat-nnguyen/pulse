@@ -83,6 +83,79 @@ export async function restoreLibraryBackup(backup) {
   await tx.done;
 }
 
+export async function mergeCompanionLibrary(snapshot) {
+  const db = await getDB();
+  const tx = db.transaction(['tracks', 'playlists', 'settings'], 'readwrite');
+  const settings = tx.objectStore('settings');
+  const tracks = tx.objectStore('tracks');
+  const playlists = tx.objectStore('playlists');
+  const key = 'companion-library-seen';
+  const previous = await settings.get(key);
+  if (previous?.revision === snapshot.revision) {
+    await tx.done;
+    return false;
+  }
+
+  // Add newly shared records without bringing back items removed on this device.
+  const seenTracks = new Set(previous?.tracks);
+  const seenPlaylists = new Map(previous?.playlists);
+  let changed = false;
+  for (const track of snapshot.tracks) {
+    if (!seenTracks.has(track.id) && !await tracks.getKey(track.id)) {
+      await tracks.add({ ...track, addedAt: track.addedAt || Date.now() });
+      changed = true;
+    }
+    seenTracks.add(track.id);
+  }
+  for (const playlist of snapshot.playlists) {
+    const oldIds = new Set(seenPlaylists.get(playlist.id));
+    const additions = playlist.trackIds.filter((id) => !oldIds.has(id));
+    const current = await playlists.get(playlist.id);
+    if (current || !seenPlaylists.has(playlist.id)) {
+      const currentIds = new Set(current?.trackIds);
+      for (const id of additions) {
+        if (await tracks.getKey(id)) currentIds.add(id);
+        if (seenTracks.has(id)) oldIds.add(id);
+      }
+      if (!current || currentIds.size !== (current.trackIds || []).length) {
+        await playlists.put({ ...playlist, ...current, trackIds: [...currentIds] });
+        changed = true;
+      }
+    }
+    seenPlaylists.set(playlist.id, [...oldIds]);
+  }
+  await settings.put({ revision: snapshot.revision, tracks: [...seenTracks], playlists: [...seenPlaylists] }, key);
+  await tx.done;
+  return changed;
+}
+
+export async function storeCompanionAudio(id, blob) {
+  const db = await getDB();
+  const separate = isAppleMobileAudio();
+  const audioBlob = separate ? new Blob([await blob.arrayBuffer()], { type: blob.type }) : blob;
+  const tx = db.transaction(['tracks', 'audio'], 'readwrite');
+  const tracks = tx.objectStore('tracks');
+  const audio = tx.objectStore('audio');
+  const track = await tracks.get(id);
+  const cached = track?.hasSeparateAudio ? (await audio.get(id))?.audioBlob : track?.audioBlob;
+  if (!track || cached?.size) {
+    await tx.done;
+    return false;
+  }
+  const saved = { ...track, format: audioFormat(audioBlob.type, track.format), isDownloaded: true,
+    fileSizeBytes: audioBlob.size, audioTimingVersion: AUDIO_TIMING_VERSION };
+  if (separate) {
+    await audio.put({ id, audioBlob });
+    delete saved.audioBlob;
+    saved.hasSeparateAudio = true;
+  } else {
+    saved.audioBlob = audioBlob;
+  }
+  await tracks.put(saved);
+  await tx.done;
+  return true;
+}
+
 // Keep iOS audio files separate from metadata. Rewriting a File-backed Blob
 // during cloud reconciliation can invalidate WebKit's existing Blob handles.
 async function hydrateTrack(db, track) {

@@ -16,7 +16,7 @@ import {
 import { saveTrack } from '../services/storageService';
 import { getBackendBaseUrl, setBackendBaseUrl } from '../services/musicDownloaderService';
 
-export default function ShareModal({ isOpen, onClose, tracks = [], playlists = [], toast }) {
+export default function ShareModal({ isOpen, onClose, tracks = [], playlists = [], toast, localSyncStatus, onLocalSync }) {
   const [copied, setCopied] = useState(false);
   const [backendUrl, setBackendUrlState] = useState(() => {
     const base = getBackendBaseUrl();
@@ -200,6 +200,17 @@ export default function ShareModal({ isOpen, onClose, tracks = [], playlists = [
               <span>{testingConnection ? 'Testing...' : 'Test & Save'}</span>
             </button>
           </div>
+          {localSyncStatus && (
+            <div style={{ display: 'flex', gap: 10, alignItems: 'center', justifyContent: 'space-between', marginTop: 10 }}>
+              <span role="status" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                {{ connected: 'Library sync ready over Wi-Fi', retrying: 'Some audio is waiting to transfer',
+                  unavailable: 'Library sync is waiting for the Mac', syncing: 'Syncing library…' }[localSyncStatus]}
+              </span>
+              <button type="button" className="aura-btn-secondary" onClick={onLocalSync} disabled={localSyncStatus === 'syncing'}>
+                Sync Library
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Platform Guides: iPhone, Android, Mac */}

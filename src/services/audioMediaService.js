@@ -29,7 +29,7 @@ export function getCloudFallbackUrl(track) {
 function isDeviceUrl(url) {
   try {
     const host = new URL(url).hostname;
-    return /^(localhost|127\.|192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host) || host.endsWith('.local');
+    return /^(localhost$|127\.|192\.168\.|10\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host) || host.endsWith('.local');
   } catch { return false; }
 }
 
@@ -81,6 +81,20 @@ export function getTrackAudioSources(track) {
     resolveAudioUrl(track?.audioUrl), getCloudFallbackUrl(track)];
   return [...new Set(candidates.filter((url) => url && !url.startsWith('blob:') && !url.startsWith('data:') &&
     !(typeof window !== 'undefined' && window.location.protocol === 'https:' && url.startsWith('http:'))))];
+}
+
+export async function getAppleCompanionStream(track) {
+  if (typeof window === 'undefined' || window.location?.protocol !== 'capacitor:') return null;
+  const source = getTrackAudioSources(track).find((url) => isDeviceUrl(url) && new URL(url).port === '3030');
+  if (!source) return null;
+  const { origin, pathname } = new URL(source);
+  const filename = /^\/audio\/([\w-]+(?:\.(?:m4a|mp4)(?:\.part)?)?)$/i.exec(pathname)?.[1];
+  if (!filename) return null;
+  const url = `${origin}/api/ios-audio/${filename}`;
+  try {
+    const response = await fetch(url, { method: 'HEAD', signal: AbortSignal.timeout(2500) });
+    return response.ok && /^audio\/mp4\b/i.test(response.headers.get('content-type') || '') ? url : null;
+  } catch { return null; }
 }
 
 // Trust the container bytes before old metadata: previous releases tagged M4A blobs as MP3.
@@ -174,7 +188,7 @@ export async function fetchAudioBlob(url, track = {}, onProgress = () => {}) {
   return prepareAudioBlob(blob, track);
 }
 
-export async function downloadAudioForTrack(track, onProgress = () => {}) {
+export async function downloadAudioForTrack(track, onProgress = () => {}, { allowCompanionDownload = true } = {}) {
   const sources = [...new Set([resolveAudioUrl(track.audioUrlHighQuality), ...getTrackAudioSources(track)].filter(Boolean))];
   let lastError = new Error('No audio source available');
   for (const source of sources) {
@@ -185,7 +199,7 @@ export async function downloadAudioForTrack(track, onProgress = () => {}) {
   // Use the configured companion downloader, which fetches the same episode server-side.
   const backend = getBackendBaseUrl();
   const localBrowser = typeof window !== 'undefined' && /^(localhost|127\.0\.0\.1)$/.test(window.location.hostname);
-  if (sources.length && (backend || localBrowser)) {
+  if (allowCompanionDownload && sources.length && (backend || localBrowser)) {
     const response = await fetch(`${backend}/api/download`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ url: sources[0], title: track.title, artist: track.artist, album: track.album, type: track.type }),

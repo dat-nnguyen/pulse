@@ -60,6 +60,7 @@
       "dist/**/*",
       "electron/**/*",
       "server/**/*",
+      "src/services/mp4TimingService.js",
       "public/**/*",
       "package.json"
     ],

@@ -358,6 +358,23 @@ describe('Playback transitions', () => {
     expect(engine.audio.src).toMatch(/^blob:/);
   });
 
+  it('starts native iPhone playback from the companion without downloading an uncached M4A', async () => {
+    vi.stubGlobal('navigator', { userAgent: 'iPhone', platform: 'iPhone' });
+    vi.stubGlobal('window', Object.assign(new EventTarget(), { location: { protocol: 'capacitor:' } }));
+    setBackendBaseUrl('http://mac.local:3030');
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { headers: { 'Content-Type': 'audio/mp4' } })));
+    const engine = new AudioEngine();
+    const prepared = vi.fn();
+    engine.on('trackPrepared', prepared);
+    engine.loadTrack(track('remote', { format: 'M4A', localAudioUrl: '/audio/remote.m4a' }));
+    await engine.play();
+    expect(fetch).toHaveBeenCalledExactlyOnceWith('http://mac.local:3030/api/ios-audio/remote.m4a',
+      expect.objectContaining({ method: 'HEAD' }));
+    expect(engine.audio.src).toBe('http://mac.local:3030/api/ios-audio/remote.m4a');
+    expect(engine.audio.play).toHaveBeenCalledOnce();
+    expect(prepared).not.toHaveBeenCalled();
+  });
+
   it('resets duration and time immediately, then reports the new file duration', () => {
     const engine = new AudioEngine();
     const time = vi.fn();

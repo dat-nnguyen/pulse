@@ -5,6 +5,7 @@ import path from 'path';
 import { config } from './config/index.js';
 import apiRouter from './routes/api.js';
 import { createLibrarySyncRouter } from './routes/librarySync.js';
+import { createIOSAudioRouter } from './routes/iosAudio.js';
 import { errorHandler } from './middleware/errorHandler.js';
 
 const app = express();
@@ -19,6 +20,7 @@ app.use(express.urlencoded({ extended: true }));
 // An extensionless lookup recovers an original file for cloud tracks packaged as HLS.
 const audioExtensions = ['m4a', 'mp4', 'mp3', 'aac', 'flac', 'wav', 'ogg', 'opus', 'webm'];
 const cacheDirs = new Set([config.cacheDir, config.rootDirCache, config.userDataCache]);
+app.use('/api/ios-audio', createIOSAudioRouter(cacheDirs));
 for (const dir of cacheDirs) {
   if (dir) app.use('/audio', express.static(dir, { extensions: audioExtensions, index: false, redirect: false }));
 }

@@ -1,6 +1,6 @@
 // Audio Engine with Web Audio API Equalizer, Visualizer, and MediaSession lock-screen controls
 import { getBackendBaseUrl } from './backendService.js';
-import { finiteDuration, getTrackAudioSources, prepareAudioBlob, downloadAudioForTrack, isAppleMobileAudio } from './audioMediaService.js';
+import { finiteDuration, getTrackAudioSources, prepareAudioBlob, downloadAudioForTrack, isAppleMobileAudio, getAppleCompanionStream } from './audioMediaService.js';
 import { repairM4aTiming, AUDIO_TIMING_VERSION } from './mp4TimingService.js';
 import { isHlsUrl } from './hlsAudioService.js';
 export { getCloudFallbackUrl } from './audioMediaService.js';
@@ -83,6 +83,7 @@ export class AudioEngine {
   }
 
   handleAudioSessionEvent(detail) {
+    traceTiming({ event: 'audio-session', type: detail?.type, shouldResume: detail?.shouldResume });
     if (detail?.type === 'interruptionBegan') {
       this.isAudioInterrupted = true;
       clearTimeout(this.startupTimer);
@@ -127,6 +128,7 @@ export class AudioEngine {
 
   setupAudioListeners() {
     const audio = this.audio;
+    let lastProgressVersion = -1;
     const listen = (event, callback) => audio.addEventListener(event, (...args) => {
       if (audio === this.audio && !(this.currentTrack && !this.sourceCandidates.length)) callback(...args);
     });
@@ -146,6 +148,10 @@ export class AudioEngine {
     listen('timeupdate', () => {
       durationChanged();
       const currentTime = Math.max(0, audio.currentTime || 0);
+      if (import.meta.env.VITE_AUDIO_DIAGNOSTICS === '1' && currentTime > 0.25 && lastProgressVersion !== this.sourceVersion) {
+        lastProgressVersion = this.sourceVersion;
+        traceTiming({ event: 'audio-progress', currentTime, sourceKind: audio.src?.split(':')[0] });
+      }
       this.notify('timeUpdate', { currentTime, duration: this.knownDuration });
       this.updateMediaSessionPosition(currentTime, this.knownDuration);
     });
@@ -509,7 +515,15 @@ export class AudioEngine {
         }
       }
     }
-    const audioBlob = cachedBlob ? await prepareAudioBlob(cachedBlob, track) : await downloadAudioForTrack(track);
+    if (!cachedBlob) {
+      const companionStream = await getAppleCompanionStream(track);
+      if (companionStream) {
+        traceTiming({ event: 'prepared-companion-stream' });
+        return { ...track, audioBlob: undefined, companionStream };
+      }
+    }
+    const audioBlob = cachedBlob ? await prepareAudioBlob(cachedBlob, track)
+      : await downloadAudioForTrack(track, undefined, { allowCompanionDownload: track.type === 'podcast' });
     const timing = await repairM4aTiming(audioBlob);
     traceTiming({ event: 'prepared', bytes: audioBlob.size, duration: timing.duration, changed: timing.changed });
     const prepared = { ...track, audioBlob, audioTimingVersion: AUDIO_TIMING_VERSION,
@@ -533,7 +547,7 @@ export class AudioEngine {
       if (prepared.audioBlob instanceof Blob && prepared.audioBlob.size > 0) {
         this.preloadedBlobUrl = URL.createObjectURL(prepared.audioBlob);
         src = this.preloadedBlobUrl;
-      } else src = getTrackAudioSources(prepared)[0];
+      } else src = prepared.companionStream || getTrackAudioSources(prepared)[0];
       if (!src) return;
       this.preloadAudio = new Audio();
       if (isHlsUrl(src) && !this.audio.canPlayType?.('application/vnd.apple.mpegurl')) return;
@@ -553,7 +567,7 @@ export class AudioEngine {
     if (track.audioBlob instanceof Blob && track.audioBlob.size > 0) {
       this.currentBlobUrl = warmBlob || URL.createObjectURL(track.audioBlob);
     }
-    this.sourceCandidates = [this.currentBlobUrl, ...getTrackAudioSources(track)].filter(Boolean);
+    this.sourceCandidates = [this.currentBlobUrl, track.companionStream, ...getTrackAudioSources(track)].filter(Boolean);
     this.sourceIndex = 0;
     this.audio.defaultPlaybackRate = 1;
     this.audio.playbackRate = 1;
@@ -645,14 +659,13 @@ export class AudioEngine {
   async play() {
     if (!this.currentTrack) return;
     this.wantsToPlay = true;
+    traceTiming({ event: 'play-request', preparing: !!this.pendingPreparation, interrupted: this.isAudioInterrupted });
     if (this.isAudioInterrupted) return;
     const version = this.sourceVersion;
-    traceTiming({ event: 'play-request', preparing: !!this.pendingPreparation, interrupted: this.isAudioInterrupted });
     if (this.pendingPreparation) {
-      // Safari requires a play call in the original gesture. Prime the same
-      // element while the M4A is repaired; never clear/pause it from a delayed
-      // promise, which could otherwise interrupt the real track.
-      if (isAppleMobileAudio()) {
+      // Safari needs a gesture. Capacitor allows media playback without it and
+      // can leave the audio element alone while its real source is prepared.
+      if (isAppleMobileAudio() && (typeof window === 'undefined' || window.location?.protocol !== 'capacitor:')) {
         this.audio.src = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
         this.audio.play().catch(() => {});
       }

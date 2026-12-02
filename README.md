@@ -249,7 +249,9 @@ Legacy MP4 downloads with both video and audio are prepared as audio-only media
 before iPhone playback. The player hides the static video track without transcoding
 AAC or changing sample offsets, and saves the repaired cache once. If the Mac
 companion does not respond within eight seconds, downloads try the cloud source
-instead of waiting for the full transfer timeout.
+instead of waiting for the full transfer timeout. The Mac companion also serves
+repaired M4A and MP4 headers with byte-range requests, so iPhone can play and seek
+in an uncached track while the rest of the file is still on the Mac.
 
 To renew an expired development installation, rebuild and install over the existing
 app with the same bundle ID and signing team; do not delete Pulse or its library.
@@ -266,6 +268,8 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcrun devicectl list de
 # Replace DEVICE_ID with the paired iPhone identifier from the previous command.
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcrun devicectl device install app \
   --device DEVICE_ID /tmp/pulse-ios/Build/Products/Release-iphoneos/App.app
+DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcrun devicectl device process launch \
+  --device DEVICE_ID --terminate-existing com.datnguyen.pulse
 ```
 
 Keep the iPhone unlocked and trusted over USB during installation. A disconnected
@@ -274,6 +278,29 @@ is still listed. The embedded provisioning profile records the new expiration da
 
 For an optimized device build, select **Release** in Xcode's Run scheme. USB is
 needed for installation; the installed native app then launches from the home screen.
+
+### Download playlists for offline playback
+
+On iPhone, open a playlist and tap the download icon while its audio sources are
+reachable. Wait for **Offline playlist ready** before leaving Wi-Fi. Try a track in
+Airplane Mode to confirm playback from the iPhone's local storage. A signing
+renewal installed over the existing app keeps these downloads.
+
+### Library sync over Wi-Fi
+
+A paired Mac companion can share new tracks, audio, playlists, and added playlist
+entries while the cloud is unavailable. Keep both apps open on the same trusted
+Wi-Fi. The **Sync Library** button in **Sync & Wi-Fi** refreshes immediately.
+Shared audio uploaded from either app is saved for offline playback after transfer.
+Existing companion audio still streams from the Mac. Edits, removals, and playback
+position are handled on each device.
+
+To enable pairing on macOS, save a random 32-byte hex key in
+`~/Library/Application Support/pulse-music-player/library-sync.key` with permissions
+`0600`, then restart Pulse. Pass that file using `PULSE_LIBRARY_SYNC_KEY_FILE` when
+running `npm run ios:build`. Install the paired build on the iPhone, let Pulse
+connect once, then rebuild without the variable to remove the pairing file from
+the app bundle. Keep the key private and use this companion on a trusted network.
 
 ---
 
